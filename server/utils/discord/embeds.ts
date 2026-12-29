@@ -109,9 +109,35 @@ export function buildGameMessage(session: DiscordSession, lastAttempt: DiscordAt
     components: [{
       type: 1,
       components: [
+        { type: 2, style: 1, label: 'Deviner', custom_id: 'dle:guess' },
         { type: 2, style: 4, label: 'Abandonner', custom_id: 'dle:cancel' },
       ],
     }],
+  }
+}
+
+// Bouton "Deviner" plutôt que le seul /deviner : un slash command d'une
+// User App n'est utilisable que par qui l'a installée sur son propre compte
+// — un bouton sur le message, lui, est cliquable par n'importe qui qui voit
+// la partie, installé ou non.
+export function buildGuessModal() {
+  return {
+    type: ResponseType.MODAL,
+    data: {
+      custom_id: 'dle:guess-modal',
+      title: 'Proposer un personnage',
+      components: [{
+        type: 1,
+        components: [{
+          type: 4,
+          custom_id: 'nom',
+          style: 1,
+          label: 'Nom du personnage',
+          placeholder: 'Ex : Monkey D. Luffy',
+          required: true,
+        }],
+      }],
+    },
   }
 }
 
