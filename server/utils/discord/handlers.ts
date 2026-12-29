@@ -1,8 +1,8 @@
 import { getCachedGameSummaries, getCachedGamePlayData } from '~~/server/utils/gameCache'
 import { findUserByDiscordId } from '~~/server/db/queries/users'
 import { findGameIdBySlug, updateStats } from '~~/server/db/queries/stats'
-import { discordSessionManager, resolveCharacterByName, type DiscordPlayer, type DiscordSession, type DiscordAttempt } from './sessionManager'
-import { buildLobbyMessage, buildGameMessage, buildResultMessage, buildCancelledMessage, buildGuessModal, ephemeral } from './embeds'
+import { discordSessionManager, searchCharacters, type DiscordPlayer, type DiscordSession, type DiscordAttempt } from './sessionManager'
+import { buildLobbyMessage, buildGameMessage, buildResultMessage, buildCancelledMessage, buildGuessModal, buildSearchResultsMessage, ephemeral } from './embeds'
 import { renderBoardImage } from './boardImage'
 import { ResponseType, optionValue, focusedOption, modalValue } from './types'
 import type { DiscordInteraction, DiscordUser, DiscordInteractionResponse } from './types'
@@ -122,19 +122,19 @@ export async function handleDevinerCommand(interaction: DiscordInteraction, user
   return respondToGuess(channelId, user, characterId)
 }
 
-// Soumission du modal ouvert par le bouton "Deviner" (voir handleComponent)
-// — seul chemin de jeu pour qui n'a pas installé l'app, donc pas de nom
-// suggéré par autocomplétion : on résout le texte tapé à la main.
-export async function handleModalSubmit(interaction: DiscordInteraction, user: DiscordUser) {
+// Soumission du modal de recherche ouvert par le bouton "Deviner" (voir
+// handleComponent) — seul chemin de jeu pour qui n'a pas installé l'app,
+// donc pas d'autocomplétion possible. Un modal ne pouvant pas en rouvrir un
+// autre, le choix final se fait sur un select posté en réponse (éphémère) :
+// voir buildSearchResultsMessage et l'action 'guess-select' ci-dessous.
+export async function handleModalSubmit(interaction: DiscordInteraction, _user: DiscordUser) {
   const channelId = interaction.channel_id!
   const session = discordSessionManager.getSession(channelId)
   if (!session) return ephemeral('Aucune partie en cours ici.')
 
-  const typed = modalValue(interaction, 'nom') ?? ''
-  const resolved = resolveCharacterByName(session, typed)
-  if (!resolved.ok) return ephemeral(resolved.error)
-
-  return respondToGuess(channelId, user, resolved.characterId)
+  const query = modalValue(interaction, 'nom') ?? ''
+  const matches = searchCharacters(session, query)
+  return { type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: buildSearchResultsMessage(query, matches) }
 }
 
 export async function handleComponent(interaction: DiscordInteraction, user: DiscordUser) {
@@ -149,11 +149,17 @@ export async function handleComponent(interaction: DiscordInteraction, user: Dis
     return { type: ResponseType.UPDATE_MESSAGE, data: buildLobbyMessage(result.session) }
   }
 
-  if (action === 'guess') {
+  if (action === 'guess' || action === 'guess-retry') {
     const session = discordSessionManager.getSession(channelId)
     if (!session) return ephemeral('Aucune partie en cours ici.')
     if (discordSessionManager.currentTurnDiscordId(session) !== user.id) return ephemeral('Ce n\'est pas ton tour.')
     return buildGuessModal()
+  }
+
+  if (action === 'guess-select') {
+    const characterId = Number(interaction.data?.values?.[0])
+    if (!Number.isFinite(characterId)) return ephemeral('Sélection invalide.')
+    return respondToGuess(channelId, user, characterId)
   }
 
   if (action === 'start') {

@@ -247,22 +247,15 @@ class DiscordSessionManager {
   }
 }
 
-// Résout un nom tapé à la main (bouton "Deviner" → modal, pour les joueurs
-// qui n'ont pas installé l'app et n'ont donc pas accès à /deviner et à son
-// autocomplétion) vers un personnage de la partie en cours.
-export function resolveCharacterByName(session: DiscordSession, query: string): { ok: true; characterId: number } | { ok: false; error: string } {
+// Recherche tapée à la main (bouton "Deviner" → modal, pour les joueurs qui
+// n'ont pas installé l'app et n'ont donc pas accès à /deviner et à son
+// autocomplétion) — renvoie les correspondances pour un select (max 25
+// options, limite Discord), le choix final se faisant dessus plutôt que
+// sur ce texte libre directement.
+export function searchCharacters(session: DiscordSession, query: string): Character[] {
   const q = query.trim().toLowerCase()
-  if (!q) return { ok: false, error: 'Nom vide.' }
-
-  const exact = session.gameData.characters.find((c) => c.name.toLowerCase() === q)
-  if (exact) return { ok: true, characterId: exact.id }
-
-  const matches = session.gameData.characters.filter((c) => c.name.toLowerCase().includes(q))
-  if (matches.length === 1) return { ok: true, characterId: matches[0]!.id }
-  if (matches.length > 1) {
-    return { ok: false, error: `Plusieurs personnages correspondent : ${matches.slice(0, 5).map((c) => c.name).join(', ')}. Tape le nom complet.` }
-  }
-  return { ok: false, error: `Aucun personnage ne correspond à "${query}".` }
+  if (!q) return []
+  return session.gameData.characters.filter((c) => c.name.toLowerCase().includes(q)).slice(0, 25)
 }
 
 export const discordSessionManager = new DiscordSessionManager()
