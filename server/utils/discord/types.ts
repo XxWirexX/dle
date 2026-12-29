@@ -47,6 +47,8 @@ export interface DiscordInteraction {
     custom_id?: string
     // Modal soumis : une rangée de composants par champ (voir buildGuessModal).
     components?: { components: DiscordModalComponent[] }[]
+    // Select menu (ex. dle:guess-select) : valeur(s) choisie(s).
+    values?: string[]
   }
 }
 

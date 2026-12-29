@@ -1,3 +1,4 @@
+import type { Character } from '#shared/types/game'
 import type { DiscordSession, DiscordAttempt } from './sessionManager'
 import { ResponseType, EPHEMERAL_FLAG } from './types'
 
@@ -79,26 +80,61 @@ export function buildGameMessage(session: DiscordSession, lastAttempt: DiscordAt
 // Bouton "Deviner" plutôt que le seul /deviner : un slash command d'une
 // User App n'est utilisable que par qui l'a installée sur son propre compte
 // — un bouton sur le message, lui, est cliquable par n'importe qui qui voit
-// la partie, installé ou non.
+// la partie, installé ou non. Un modal ne peut pas renvoyer directement une
+// liste filtrée pendant la saisie (pas d'autocomplétion possible hors slash
+// command) : ce modal sert juste de recherche, le vrai choix se fait sur le
+// select de buildSearchResultsMessage juste après.
 export function buildGuessModal() {
   return {
     type: ResponseType.MODAL,
     data: {
       custom_id: 'dle:guess-modal',
-      title: 'Proposer un personnage',
+      title: 'Rechercher un personnage',
       components: [{
         type: 1,
         components: [{
           type: 4,
           custom_id: 'nom',
           style: 1,
-          label: 'Nom du personnage',
-          placeholder: 'Ex : Monkey D. Luffy',
+          label: 'Nom (ou une partie du nom)',
+          placeholder: 'Ex : Luffy',
           required: true,
         }],
       }],
     },
   }
+}
+
+// Réponse (éphémère) à la soumission du modal ci-dessus : un modal ne
+// pouvant pas rouvrir un autre modal (restriction Discord), le choix final
+// passe par un select sur un message classique — le bouton "Modifier la
+// recherche" peut, lui, rouvrir buildGuessModal() puisque c'est une
+// interaction de composant, pas un modal.
+export function buildSearchResultsMessage(query: string, matches: Character[]) {
+  const components: Record<string, unknown>[] = []
+
+  if (matches.length > 0) {
+    components.push({
+      type: 1,
+      components: [{
+        type: 3,
+        custom_id: 'dle:guess-select',
+        placeholder: 'Choisis un personnage…',
+        options: matches.map((c) => ({ label: c.name, value: String(c.id) })),
+      }],
+    })
+  }
+
+  components.push({
+    type: 1,
+    components: [{ type: 2, style: 2, label: 'Modifier la recherche', custom_id: 'dle:guess-retry' }],
+  })
+
+  const content = matches.length > 0
+    ? `${matches.length} résultat(s) pour « ${query} ». Choisis un personnage, ou affine ta recherche.`
+    : `Aucun personnage ne correspond à « ${query} ». Réessaie.`
+
+  return { content, flags: EPHEMERAL_FLAG, components }
 }
 
 // ─── Fin de partie ───────────────────────────────────────────────────────
