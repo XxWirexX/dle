@@ -34,13 +34,27 @@ async function main() {
   }
   const { access_token: accessToken } = await tokenRes.json() as { access_token: string }
 
+  // La mise à jour en masse (PUT) remplace TOUTES les commandes globales —
+  // si l'app a une Activity, Discord y a déjà créé automatiquement une
+  // commande "Entry Point" (type 4) qui lance l'Activity. L'omettre du PUT
+  // reviendrait à la supprimer, ce que Discord refuse explicitement (code
+  // 50240) : on la récupère et on la renvoie telle quelle avec les nôtres.
+  const existingRes = await fetch(`https://discord.com/api/v10/applications/${clientId}/commands`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (!existingRes.ok) {
+    throw new Error(`Échec de la lecture des commandes existantes (${existingRes.status}): ${await existingRes.text()}`)
+  }
+  const existing = await existingRes.json() as { type?: number }[]
+  const entryPointCommands = existing.filter((c) => c.type === 4)
+
   const cmdRes = await fetch(`https://discord.com/api/v10/applications/${clientId}/commands`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${accessToken}`,
     },
-    body: JSON.stringify(DISCORD_COMMANDS),
+    body: JSON.stringify([...entryPointCommands, ...DISCORD_COMMANDS]),
   })
   if (!cmdRes.ok) {
     throw new Error(`Échec de l'enregistrement des commandes (${cmdRes.status}): ${await cmdRes.text()}`)
