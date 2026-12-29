@@ -3,9 +3,30 @@ import { findUserByDiscordId } from '~~/server/db/queries/users'
 import { findGameIdBySlug, updateStats } from '~~/server/db/queries/stats'
 import { discordSessionManager, resolveCharacterByName, type DiscordPlayer, type DiscordSession, type DiscordAttempt } from './sessionManager'
 import { buildLobbyMessage, buildGameMessage, buildResultMessage, buildCancelledMessage, buildGuessModal, ephemeral } from './embeds'
+import { renderBoardImage } from './boardImage'
 import { ResponseType, optionValue, focusedOption, modalValue } from './types'
-import type { DiscordInteraction, DiscordUser } from './types'
+import type { DiscordInteraction, DiscordUser, DiscordInteractionResponse } from './types'
 import type { RoomMode } from '#shared/types/multiplayer'
+
+// Centralise le rendu du plateau en image et son attachement — utilisé
+// partout où une partie en cours ou son résultat est (re)posté.
+function gameResponse(type: number, session: DiscordSession, lastAttempt: DiscordAttempt | null): DiscordInteractionResponse {
+  const board = renderBoardImage(session)
+  return {
+    type,
+    data: buildGameMessage(session, lastAttempt, board !== null),
+    files: board ? [{ name: 'board.png', data: board }] : undefined,
+  }
+}
+
+function resultResponse(session: DiscordSession, lastAttempt: DiscordAttempt | null, outOfAttempts: boolean): DiscordInteractionResponse {
+  const board = renderBoardImage(session)
+  return {
+    type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+    data: buildResultMessage(session, lastAttempt, outOfAttempts, board !== null),
+    files: board ? [{ name: 'board.png', data: board }] : undefined,
+  }
+}
 
 async function toDiscordPlayer(user: DiscordUser): Promise<DiscordPlayer> {
   const linked = await findUserByDiscordId(user.id)
@@ -86,10 +107,10 @@ async function respondToGuess(channelId: string, user: DiscordUser, characterId:
 
   if (result.gameOver) {
     recordDiscordStats(session).catch(() => {})
-    return { type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: buildResultMessage(session, lastAttempt, result.outOfAttempts) }
+    return resultResponse(session, lastAttempt, result.outOfAttempts)
   }
 
-  return { type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: buildGameMessage(session, lastAttempt) }
+  return gameResponse(ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, session, lastAttempt)
 }
 
 export async function handleDevinerCommand(interaction: DiscordInteraction, user: DiscordUser) {
@@ -138,7 +159,7 @@ export async function handleComponent(interaction: DiscordInteraction, user: Dis
   if (action === 'start') {
     const result = discordSessionManager.startSession(channelId, user.id)
     if (!result.ok) return ephemeral(result.error)
-    return { type: ResponseType.UPDATE_MESSAGE, data: buildGameMessage(result.session, null) }
+    return gameResponse(ResponseType.UPDATE_MESSAGE, result.session, null)
   }
 
   if (action === 'cancel') {
@@ -150,7 +171,7 @@ export async function handleComponent(interaction: DiscordInteraction, user: Dis
   if (action === 'rematch') {
     const result = discordSessionManager.rematch(channelId, user.id)
     if (!result.ok) return ephemeral(result.error)
-    return { type: ResponseType.UPDATE_MESSAGE, data: buildGameMessage(result.session, null) }
+    return gameResponse(ResponseType.UPDATE_MESSAGE, result.session, null)
   }
 
   return ephemeral('Action inconnue.')
