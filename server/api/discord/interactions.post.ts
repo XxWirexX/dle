@@ -1,11 +1,12 @@
 import { verifyDiscordSignature } from '~~/server/utils/discord/crypto'
 import { InteractionType, ResponseType, interactionUser } from '~~/server/utils/discord/types'
 import type { DiscordInteraction } from '~~/server/utils/discord/types'
-import { handleAutocomplete, handleDleCommand, handleDevinerCommand, handleComponent } from '~~/server/utils/discord/handlers'
+import { handleAutocomplete, handleDleCommand, handleDevinerCommand, handleComponent, handleModalSubmit } from '~~/server/utils/discord/handlers'
 
 /**
- * Point d'entrée unique des slash commands Discord (/dle, /deviner) et des
- * boutons qu'elles postent (Rejoindre/Démarrer/Annuler/Rejouer) — voir
+ * Point d'entrée unique des slash commands Discord (/dle, /deviner), des
+ * boutons qu'elles postent (Rejoindre/Démarrer/Deviner/Abandonner/Rejouer)
+ * et du modal ouvert par "Deviner" — voir
  * server/utils/discord/handlers.ts pour la logique de chaque action.
  *
  * Discord POST ici directement (pas de connexion Gateway/bot à faire
@@ -44,6 +45,10 @@ export default defineEventHandler(async (event) => {
 
   if (interaction.type === InteractionType.MESSAGE_COMPONENT) {
     return handleComponent(interaction, user)
+  }
+
+  if (interaction.type === InteractionType.MODAL_SUBMIT) {
+    return handleModalSubmit(interaction, user)
   }
 
   throw createError({ statusCode: 400, message: 'unsupported interaction type' })

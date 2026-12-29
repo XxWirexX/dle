@@ -6,6 +6,7 @@ export const InteractionType = {
   APPLICATION_COMMAND: 2,
   MESSAGE_COMPONENT: 3,
   AUTOCOMPLETE: 4,
+  MODAL_SUBMIT: 5,
 } as const
 
 export const ResponseType = {
@@ -13,6 +14,7 @@ export const ResponseType = {
   CHANNEL_MESSAGE_WITH_SOURCE: 4,
   UPDATE_MESSAGE: 7,
   AUTOCOMPLETE_RESULT: 8,
+  MODAL: 9,
 } as const
 
 export const EPHEMERAL_FLAG = 64
@@ -29,6 +31,11 @@ export interface DiscordInteractionOption {
   focused?: boolean
 }
 
+export interface DiscordModalComponent {
+  custom_id: string
+  value: string
+}
+
 export interface DiscordInteraction {
   type: number
   channel_id?: string
@@ -38,6 +45,8 @@ export interface DiscordInteraction {
     name?: string
     options?: DiscordInteractionOption[]
     custom_id?: string
+    // Modal soumis : une rangée de composants par champ (voir buildGuessModal).
+    components?: { components: DiscordModalComponent[] }[]
   }
 }
 
@@ -51,4 +60,12 @@ export function optionValue(interaction: DiscordInteraction, name: string): stri
 
 export function focusedOption(interaction: DiscordInteraction): DiscordInteractionOption | undefined {
   return interaction.data?.options?.find((o) => o.focused)
+}
+
+export function modalValue(interaction: DiscordInteraction, customId: string): string | undefined {
+  for (const row of interaction.data?.components ?? []) {
+    const match = row.components.find((c) => c.custom_id === customId)
+    if (match) return match.value
+  }
+  return undefined
 }

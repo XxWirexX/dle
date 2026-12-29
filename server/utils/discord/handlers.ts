@@ -1,9 +1,9 @@
 import { getCachedGameSummaries, getCachedGamePlayData } from '~~/server/utils/gameCache'
 import { findUserByDiscordId } from '~~/server/db/queries/users'
 import { findGameIdBySlug, updateStats } from '~~/server/db/queries/stats'
-import { discordSessionManager, type DiscordPlayer, type DiscordSession, type DiscordAttempt } from './sessionManager'
-import { buildLobbyMessage, buildGameMessage, buildResultMessage, buildCancelledMessage, ephemeral } from './embeds'
-import { ResponseType, optionValue, focusedOption } from './types'
+import { discordSessionManager, resolveCharacterByName, type DiscordPlayer, type DiscordSession, type DiscordAttempt } from './sessionManager'
+import { buildLobbyMessage, buildGameMessage, buildResultMessage, buildCancelledMessage, buildGuessModal, ephemeral } from './embeds'
+import { ResponseType, optionValue, focusedOption, modalValue } from './types'
 import type { DiscordInteraction, DiscordUser } from './types'
 import type { RoomMode } from '#shared/types/multiplayer'
 
@@ -77,13 +77,7 @@ export async function handleDleCommand(interaction: DiscordInteraction, user: Di
   return { type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: buildLobbyMessage(result.session) }
 }
 
-export async function handleDevinerCommand(interaction: DiscordInteraction, user: DiscordUser) {
-  const channelId = interaction.channel_id!
-  const characterId = Number(optionValue(interaction, 'nom'))
-  if (!Number.isFinite(characterId)) {
-    return ephemeral('Choisis un personnage dans la liste proposée par l\'autocomplétion.')
-  }
-
+async function respondToGuess(channelId: string, user: DiscordUser, characterId: number) {
   const result = discordSessionManager.makeGuess(channelId, user.id, characterId)
   if (!result.ok) return ephemeral(result.error)
 
@@ -98,6 +92,30 @@ export async function handleDevinerCommand(interaction: DiscordInteraction, user
   return { type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: buildGameMessage(session, lastAttempt) }
 }
 
+export async function handleDevinerCommand(interaction: DiscordInteraction, user: DiscordUser) {
+  const channelId = interaction.channel_id!
+  const characterId = Number(optionValue(interaction, 'nom'))
+  if (!Number.isFinite(characterId)) {
+    return ephemeral('Choisis un personnage dans la liste proposée par l\'autocomplétion.')
+  }
+  return respondToGuess(channelId, user, characterId)
+}
+
+// Soumission du modal ouvert par le bouton "Deviner" (voir handleComponent)
+// — seul chemin de jeu pour qui n'a pas installé l'app, donc pas de nom
+// suggéré par autocomplétion : on résout le texte tapé à la main.
+export async function handleModalSubmit(interaction: DiscordInteraction, user: DiscordUser) {
+  const channelId = interaction.channel_id!
+  const session = discordSessionManager.getSession(channelId)
+  if (!session) return ephemeral('Aucune partie en cours ici.')
+
+  const typed = modalValue(interaction, 'nom') ?? ''
+  const resolved = resolveCharacterByName(session, typed)
+  if (!resolved.ok) return ephemeral(resolved.error)
+
+  return respondToGuess(channelId, user, resolved.characterId)
+}
+
 export async function handleComponent(interaction: DiscordInteraction, user: DiscordUser) {
   const channelId = interaction.channel_id!
   const customId = interaction.data?.custom_id ?? ''
@@ -108,6 +126,13 @@ export async function handleComponent(interaction: DiscordInteraction, user: Dis
     const result = discordSessionManager.joinSession(channelId, player)
     if (!result.ok) return ephemeral(result.error)
     return { type: ResponseType.UPDATE_MESSAGE, data: buildLobbyMessage(result.session) }
+  }
+
+  if (action === 'guess') {
+    const session = discordSessionManager.getSession(channelId)
+    if (!session) return ephemeral('Aucune partie en cours ici.')
+    if (discordSessionManager.currentTurnDiscordId(session) !== user.id) return ephemeral('Ce n\'est pas ton tour.')
+    return buildGuessModal()
   }
 
   if (action === 'start') {
