@@ -1,0 +1,132 @@
+import { getCachedGameSummaries, getCachedGamePlayData } from '~~/server/utils/gameCache'
+import { findUserByDiscordId } from '~~/server/db/queries/users'
+import { findGameIdBySlug, updateStats } from '~~/server/db/queries/stats'
+import { discordSessionManager, type DiscordPlayer, type DiscordSession, type DiscordAttempt } from './sessionManager'
+import { buildLobbyMessage, buildGameMessage, buildResultMessage, buildCancelledMessage, ephemeral } from './embeds'
+import { ResponseType, optionValue, focusedOption } from './types'
+import type { DiscordInteraction, DiscordUser } from './types'
+import type { RoomMode } from '#shared/types/multiplayer'
+
+async function toDiscordPlayer(user: DiscordUser): Promise<DiscordPlayer> {
+  const linked = await findUserByDiscordId(user.id)
+  return {
+    discordId: user.id,
+    username: user.global_name || user.username,
+    dleUserId: linked?.id ?? null,
+    guessCount: 0,
+  }
+}
+
+// Un compte DLE non lié ne fait pas échouer la partie — seules les stats de
+// ce joueur ne sont pas enregistrées (voir DiscordPlayer.dleUserId).
+async function recordDiscordStats(session: DiscordSession) {
+  const gameRow = await findGameIdBySlug(session.slug)
+  if (!gameRow) return
+  for (const player of session.players.values()) {
+    if (!player.dleUserId) continue
+    const won = session.winnerId === player.discordId
+    await updateStats(player.dleUserId, gameRow.id, { won, attempts: player.guessCount, isMultiplayer: true })
+  }
+}
+
+function lastAttemptFor(session: DiscordSession, discordId: string): DiscordAttempt | null {
+  if (session.mode === 'classic') return session.attempts.at(-1) ?? null
+  return session.hardLastGuess.get(discordId) ?? null
+}
+
+export async function handleAutocomplete(interaction: DiscordInteraction) {
+  const focused = focusedOption(interaction)
+  const query = String(focused?.value ?? '').toLowerCase()
+  const channelId = interaction.channel_id!
+
+  if (focused?.name === 'jeu') {
+    const games = await getCachedGameSummaries()
+    const choices = games
+      .filter((g) => g.name.toLowerCase().includes(query))
+      .slice(0, 25)
+      .map((g) => ({ name: g.name, value: g.slug }))
+    return { type: ResponseType.AUTOCOMPLETE_RESULT, data: { choices } }
+  }
+
+  if (focused?.name === 'nom') {
+    const session = discordSessionManager.getSession(channelId)
+    const choices = session
+      ? session.gameData.characters
+        .filter((c) => c.name.toLowerCase().includes(query))
+        .slice(0, 25)
+        .map((c) => ({ name: c.name, value: String(c.id) }))
+      : []
+    return { type: ResponseType.AUTOCOMPLETE_RESULT, data: { choices } }
+  }
+
+  return { type: ResponseType.AUTOCOMPLETE_RESULT, data: { choices: [] } }
+}
+
+export async function handleDleCommand(interaction: DiscordInteraction, user: DiscordUser) {
+  const channelId = interaction.channel_id!
+  const slug = optionValue(interaction, 'jeu')
+  const mode: RoomMode = optionValue(interaction, 'mode') === 'hard' ? 'hard' : 'classic'
+
+  const gameData = slug ? await getCachedGamePlayData(slug) : null
+  if (!gameData) return ephemeral('Jeu introuvable — choisis-en un dans la liste proposée par l\'autocomplétion.')
+
+  const host = await toDiscordPlayer(user)
+  const result = discordSessionManager.createSession(channelId, slug!, gameData, mode, host)
+  if (!result.ok) return ephemeral(result.error)
+
+  return { type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: buildLobbyMessage(result.session) }
+}
+
+export async function handleDevinerCommand(interaction: DiscordInteraction, user: DiscordUser) {
+  const channelId = interaction.channel_id!
+  const characterId = Number(optionValue(interaction, 'nom'))
+  if (!Number.isFinite(characterId)) {
+    return ephemeral('Choisis un personnage dans la liste proposée par l\'autocomplétion.')
+  }
+
+  const result = discordSessionManager.makeGuess(channelId, user.id, characterId)
+  if (!result.ok) return ephemeral(result.error)
+
+  const session = discordSessionManager.getSession(channelId)!
+  const lastAttempt = lastAttemptFor(session, user.id)
+
+  if (result.gameOver) {
+    recordDiscordStats(session).catch(() => {})
+    return { type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: buildResultMessage(session, lastAttempt, result.outOfAttempts) }
+  }
+
+  return { type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: buildGameMessage(session, lastAttempt) }
+}
+
+export async function handleComponent(interaction: DiscordInteraction, user: DiscordUser) {
+  const channelId = interaction.channel_id!
+  const customId = interaction.data?.custom_id ?? ''
+  const action = customId.split(':')[1]
+
+  if (action === 'join') {
+    const player = await toDiscordPlayer(user)
+    const result = discordSessionManager.joinSession(channelId, player)
+    if (!result.ok) return ephemeral(result.error)
+    return { type: ResponseType.UPDATE_MESSAGE, data: buildLobbyMessage(result.session) }
+  }
+
+  if (action === 'start') {
+    const result = discordSessionManager.startSession(channelId, user.id)
+    if (!result.ok) return ephemeral(result.error)
+    return { type: ResponseType.UPDATE_MESSAGE, data: buildGameMessage(result.session, null) }
+  }
+
+  if (action === 'cancel') {
+    const result = discordSessionManager.cancelSession(channelId, user.id)
+    if (!result.ok) return ephemeral(result.error)
+    return { type: ResponseType.UPDATE_MESSAGE, data: buildCancelledMessage() }
+  }
+
+  if (action === 'rematch') {
+    const result = discordSessionManager.rematch(channelId, user.id)
+    if (!result.ok) return ephemeral(result.error)
+    return { type: ResponseType.UPDATE_MESSAGE, data: buildGameMessage(result.session, null) }
+  }
+
+  return ephemeral('Action inconnue.')
+}
