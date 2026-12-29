@@ -55,6 +55,10 @@ export default defineNuxtConfig({
       apiSecret: process.env.CLOUDINARY_API_SECRET,
     },
     discordClientSecret: process.env.DISCORD_CLIENT_SECRET,
+    // Clé publique de l'app Discord (portail développeur, page "General
+    // Information") — vérifie que les interactions des slash commands
+    // viennent bien de Discord (voir server/utils/discord/crypto.ts).
+    discordPublicKey: process.env.DISCORD_PUBLIC_KEY,
     public: {
       frontendUrl: process.env.FRONTEND_URL || 'http://localhost:3000',
       // Vide = l'Activity Discord reste désactivée (page /activity hors service).

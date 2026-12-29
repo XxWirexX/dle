@@ -1,0 +1,54 @@
+// Typage minimal des payloads d'interactions Discord — seulement les champs
+// qu'on lit réellement, pas une réplique complète de l'API Discord.
+
+export const InteractionType = {
+  PING: 1,
+  APPLICATION_COMMAND: 2,
+  MESSAGE_COMPONENT: 3,
+  AUTOCOMPLETE: 4,
+} as const
+
+export const ResponseType = {
+  PONG: 1,
+  CHANNEL_MESSAGE_WITH_SOURCE: 4,
+  UPDATE_MESSAGE: 7,
+  AUTOCOMPLETE_RESULT: 8,
+} as const
+
+export const EPHEMERAL_FLAG = 64
+
+export interface DiscordUser {
+  id: string
+  username: string
+  global_name: string | null
+}
+
+export interface DiscordInteractionOption {
+  name: string
+  value: string
+  focused?: boolean
+}
+
+export interface DiscordInteraction {
+  type: number
+  channel_id?: string
+  member?: { user: DiscordUser }
+  user?: DiscordUser
+  data?: {
+    name?: string
+    options?: DiscordInteractionOption[]
+    custom_id?: string
+  }
+}
+
+export function interactionUser(interaction: DiscordInteraction): DiscordUser | null {
+  return interaction.member?.user ?? interaction.user ?? null
+}
+
+export function optionValue(interaction: DiscordInteraction, name: string): string | undefined {
+  return interaction.data?.options?.find((o) => o.name === name)?.value
+}
+
+export function focusedOption(interaction: DiscordInteraction): DiscordInteractionOption | undefined {
+  return interaction.data?.options?.find((o) => o.focused)
+}

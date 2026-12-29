@@ -12,7 +12,8 @@
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx server/db/migrate.ts",
-    "migrate:legacy": "tsx scripts/migrate-legacy-data.ts"
+    "migrate:legacy": "tsx scripts/migrate-legacy-data.ts",
+    "discord:register-commands": "tsx scripts/register-discord-commands.ts"
   },
   "dependencies": {
     "@discord/embedded-app-sdk": "^2.5.0",
