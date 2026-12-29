@@ -1,7 +1,8 @@
 import { verifyDiscordSignature } from '~~/server/utils/discord/crypto'
 import { InteractionType, ResponseType, interactionUser } from '~~/server/utils/discord/types'
-import type { DiscordInteraction } from '~~/server/utils/discord/types'
+import type { DiscordInteraction, DiscordInteractionResponse } from '~~/server/utils/discord/types'
 import { handleAutocomplete, handleDleCommand, handleDevinerCommand, handleComponent, handleModalSubmit } from '~~/server/utils/discord/handlers'
+import { buildMultipartResponse } from '~~/server/utils/discord/multipart'
 
 /**
  * Point d'entrée unique des slash commands Discord (/dle, /deviner), des
@@ -37,19 +38,27 @@ export default defineEventHandler(async (event) => {
   const user = interactionUser(interaction)
   if (!user) throw createError({ statusCode: 400, message: 'missing interaction user' })
 
+  let result: DiscordInteractionResponse
   if (interaction.type === InteractionType.APPLICATION_COMMAND) {
-    if (interaction.data?.name === 'dle') return handleDleCommand(interaction, user)
-    if (interaction.data?.name === 'deviner') return handleDevinerCommand(interaction, user)
-    throw createError({ statusCode: 400, message: 'unknown command' })
+    if (interaction.data?.name === 'dle') result = await handleDleCommand(interaction, user)
+    else if (interaction.data?.name === 'deviner') result = await handleDevinerCommand(interaction, user)
+    else throw createError({ statusCode: 400, message: 'unknown command' })
+  } else if (interaction.type === InteractionType.MESSAGE_COMPONENT) {
+    result = await handleComponent(interaction, user)
+  } else if (interaction.type === InteractionType.MODAL_SUBMIT) {
+    result = await handleModalSubmit(interaction, user)
+  } else {
+    throw createError({ statusCode: 400, message: 'unsupported interaction type' })
   }
 
-  if (interaction.type === InteractionType.MESSAGE_COMPONENT) {
-    return handleComponent(interaction, user)
+  // Une pièce jointe (l'image du plateau) ne peut pas passer par une simple
+  // réponse JSON — il faut repasser en multipart/form-data, comme pour un
+  // message classique envoyé par un bot (voir multipart.ts).
+  if (result.files?.length) {
+    const { contentType, body } = buildMultipartResponse({ type: result.type, data: result.data }, result.files)
+    setResponseHeader(event, 'content-type', contentType)
+    return body
   }
 
-  if (interaction.type === InteractionType.MODAL_SUBMIT) {
-    return handleModalSubmit(interaction, user)
-  }
-
-  throw createError({ statusCode: 400, message: 'unsupported interaction type' })
+  return result
 })

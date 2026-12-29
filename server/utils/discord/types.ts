@@ -69,3 +69,18 @@ export function modalValue(interaction: DiscordInteraction, customId: string): s
   }
   return undefined
 }
+
+export interface DiscordFileAttachment {
+  name: string
+  data: Buffer
+}
+
+// Réponse générique d'un handler d'interaction — `files` (optionnel) est
+// consommé uniquement par la route pour construire une réponse
+// multipart/form-data (voir multipart.ts) ; absent, la réponse part en JSON
+// classique comme avant.
+export interface DiscordInteractionResponse {
+  type: number
+  data?: Record<string, unknown>
+  files?: DiscordFileAttachment[]
+}

@@ -22,6 +22,9 @@ CMD ["npm", "run", "db:migrate"]
 FROM node:22-alpine AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
+# Alpine n'a aucune police par défaut — nécessaire pour le rendu des images
+# de plateau Discord (texte SVG→PNG, voir server/utils/discord/boardImage.ts).
+RUN apk add --no-cache ttf-dejavu
 COPY --from=build /app/.output ./.output
 EXPOSE 3000
 CMD ["node", ".output/server/index.mjs"]
