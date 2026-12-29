@@ -1,9 +1,10 @@
 import { getCachedGameSummaries, getCachedGamePlayData } from '~~/server/utils/gameCache'
 import { findUserByDiscordId } from '~~/server/db/queries/users'
 import { findGameIdBySlug, updateStats } from '~~/server/db/queries/stats'
-import { discordSessionManager, searchCharacters, type DiscordPlayer, type DiscordSession, type DiscordAttempt } from './sessionManager'
+import { discordSessionManager, searchCharacters, type DiscordPlayer, type DiscordSession, type DiscordAttempt, type DiscordGuessResult } from './sessionManager'
 import { buildLobbyMessage, buildGameMessage, buildResultMessage, buildCancelledMessage, buildGuessModal, buildSearchResultsMessage, ephemeral } from './embeds'
 import { renderBoardImage } from './boardImage'
+import { postFollowupMessage } from './followup'
 import { ResponseType, optionValue, focusedOption, modalValue } from './types'
 import type { DiscordInteraction, DiscordUser, DiscordInteractionResponse } from './types'
 import type { RoomMode } from '#shared/types/multiplayer'
@@ -98,19 +99,21 @@ export async function handleDleCommand(interaction: DiscordInteraction, user: Di
   return { type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: buildLobbyMessage(result.session) }
 }
 
-async function respondToGuess(channelId: string, user: DiscordUser, characterId: number) {
-  const result = discordSessionManager.makeGuess(channelId, user.id, characterId)
-  if (!result.ok) return ephemeral(result.error)
-
-  const session = discordSessionManager.getSession(channelId)!
-  const lastAttempt = lastAttemptFor(session, user.id)
-
+function finalizeGuess(session: DiscordSession, discordId: string, result: Extract<DiscordGuessResult, { ok: true }>): DiscordInteractionResponse {
+  const lastAttempt = lastAttemptFor(session, discordId)
   if (result.gameOver) {
     recordDiscordStats(session).catch(() => {})
     return resultResponse(session, lastAttempt, result.outOfAttempts)
   }
-
   return gameResponse(ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, session, lastAttempt)
+}
+
+async function respondToGuess(channelId: string, user: DiscordUser, characterId: number): Promise<DiscordInteractionResponse> {
+  const result = discordSessionManager.makeGuess(channelId, user.id, characterId)
+  if (!result.ok) return ephemeral(result.error)
+
+  const session = discordSessionManager.getSession(channelId)!
+  return finalizeGuess(session, user.id, result)
 }
 
 export async function handleDevinerCommand(interaction: DiscordInteraction, user: DiscordUser) {
@@ -125,15 +128,21 @@ export async function handleDevinerCommand(interaction: DiscordInteraction, user
 // Soumission du modal de recherche ouvert par le bouton "Deviner" (voir
 // handleComponent) — seul chemin de jeu pour qui n'a pas installé l'app,
 // donc pas d'autocomplétion possible. Un modal ne pouvant pas en rouvrir un
-// autre, le choix final se fait sur un select posté en réponse (éphémère) :
-// voir buildSearchResultsMessage et l'action 'guess-select' ci-dessous.
-export async function handleModalSubmit(interaction: DiscordInteraction, _user: DiscordUser) {
+// autre, un choix ambigu se fait sur un select posté en réponse (éphémère) :
+// voir buildSearchResultsMessage et l'action 'guess-select' ci-dessous. Une
+// seule correspondance ("Egwene" ne donnant qu'un résultat, contrairement à
+// "Coco" qui en donnerait plusieurs) se soumet directement, sans étape en
+// plus pour rien.
+export async function handleModalSubmit(interaction: DiscordInteraction, user: DiscordUser) {
   const channelId = interaction.channel_id!
   const session = discordSessionManager.getSession(channelId)
   if (!session) return ephemeral('Aucune partie en cours ici.')
 
   const query = modalValue(interaction, 'nom') ?? ''
   const matches = searchCharacters(session, query)
+
+  if (matches.length === 1) return respondToGuess(channelId, user, matches[0]!.id)
+
   return { type: ResponseType.CHANNEL_MESSAGE_WITH_SOURCE, data: buildSearchResultsMessage(query, matches) }
 }
 
@@ -159,7 +168,22 @@ export async function handleComponent(interaction: DiscordInteraction, user: Dis
   if (action === 'guess-select') {
     const characterId = Number(interaction.data?.values?.[0])
     if (!Number.isFinite(characterId)) return ephemeral('Sélection invalide.')
-    return respondToGuess(channelId, user, characterId)
+
+    const result = discordSessionManager.makeGuess(channelId, user.id, characterId)
+    if (!result.ok) return ephemeral(result.error)
+
+    const session = discordSessionManager.getSession(channelId)!
+    const chosenName = session.gameData.characters.find((c) => c.id === characterId)?.name ?? '?'
+    const response = finalizeGuess(session, user.id, result)
+
+    // La carte de partie publique part en message de suivi (le select, lui,
+    // est attaché au message éphémère — on ne peut éditer que celui-là
+    // depuis cette interaction) pendant qu'on referme l'éphémère pour éviter
+    // qu'il reste affiché avec un select périmé.
+    const clientId = useRuntimeConfig().public.discordClientId
+    postFollowupMessage(clientId, interaction.token, response.data ?? {}, response.files).catch(() => {})
+
+    return { type: ResponseType.UPDATE_MESSAGE, data: { content: `✅ Deviné : **${chosenName}**`, embeds: [], components: [] } }
   }
 
   if (action === 'start') {

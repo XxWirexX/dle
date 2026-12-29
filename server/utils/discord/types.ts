@@ -38,6 +38,7 @@ export interface DiscordModalComponent {
 
 export interface DiscordInteraction {
   type: number
+  token: string
   channel_id?: string
   member?: { user: DiscordUser }
   user?: DiscordUser
